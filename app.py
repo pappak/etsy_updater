@@ -1334,13 +1334,30 @@ TRACKER_DB = Path(
 )
 
 
+# The NAS share remounts between /Volumes/homes and ~/NAS — check every
+# known location on each call so a mount flap heals without a restart.
+_TRACKER_DB_FALLBACKS = [
+    Path("/Volumes/homes/[PROJECTS]/LWSG-Sale-Tracker/backend/lwsg_tracker.db"),
+    Path("/Users/eldonkraushar/NAS/[PROJECTS]/LWSG-Sale-Tracker/backend/lwsg_tracker.db"),
+]
+
+
+def _tracker_db_path() -> Path:
+    for p in (TRACKER_DB, *_TRACKER_DB_FALLBACKS):
+        try:
+            if p.exists():
+                return p
+        except OSError:
+            continue
+    return TRACKER_DB
+
+
 def _tracker_connect(read_only=True):
-    if not TRACKER_DB.exists():
-        return None
+    db = _tracker_db_path()
     try:
         if read_only:
-            return sqlite3.connect(f"file:{TRACKER_DB}?mode=ro", uri=True)
-        return sqlite3.connect(TRACKER_DB, timeout=5)
+            return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        return sqlite3.connect(db, timeout=5)
     except sqlite3.Error:
         return None
 
@@ -1574,10 +1591,11 @@ def api_phone_photo(code):
     key = str(code).strip().upper()
     if not key:
         return jsonify({"error": "Missing SKU code"}), 400
-    if not TRACKER_DB.exists():
+    db = _tracker_db_path()
+    if not db.exists():
         return jsonify({"error": "Inventory database not found"}), 404
     try:
-        conn = sqlite3.connect(f"file:{TRACKER_DB}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         try:
             row = conn.execute(
                 "SELECT image_url FROM items WHERE UPPER(sku) = ? AND image_url IS NOT NULL"
