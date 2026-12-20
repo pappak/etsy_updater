@@ -1609,7 +1609,12 @@ def api_phone_photo(code):
         return jsonify({"error": "Could not read inventory database"}), 500
     if not row:
         return jsonify({"code": key, "photo_url": None})
-    return jsonify({"code": key, "photo_url": row[0]})
+    photo = row[0]
+    # Tracker-uploaded photos are stored as a relative path (/api/photos/…)
+    # — the phone app needs an absolute URL to load it.
+    if photo.startswith("/"):
+        photo = request.host_url.rstrip("/") + photo
+    return jsonify({"code": key, "photo_url": photo})
 
 
 @app.route("/phone")
