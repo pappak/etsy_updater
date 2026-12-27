@@ -1355,9 +1355,9 @@ def _tracker_db_path() -> Path:
 def _tracker_connect(read_only=True):
     db = _tracker_db_path()
     try:
-        if read_only:
-            return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        return sqlite3.connect(db, timeout=5)
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True) if read_only else sqlite3.connect(db, timeout=5)
+        conn.row_factory = sqlite3.Row
+        return conn
     except sqlite3.Error:
         return None
 
@@ -1382,6 +1382,45 @@ def _tracker_stock(code):
         return int(row[0] or 0)
     except (TypeError, ValueError):
         return 0
+
+
+@app.route("/api/phone/inventory/<path:code>", methods=["GET"])
+@require_phone_token
+def api_phone_inventory(code):
+    """Full Inventory Management item record for the phone scan screen."""
+    key = str(code).strip().upper()
+    if not key:
+        return jsonify({"error": "Missing SKU code"}), 400
+    conn = _tracker_connect(read_only=True)
+    if conn is None:
+        return jsonify({"error": "Inventory database unavailable"}), 503
+    try:
+        row = conn.execute(
+            """
+            SELECT id, sku, name, etsy_title, description, notes,
+                   category, subcategory, location, date, status,
+                   bought, received, sold, in_stock, shipped, delivered,
+                   unit_buy_price, unit_sell_price, length_in, width_in,
+                   barcode, image_url, etsy_listing_id, etsy_url,
+                   etsy_listed_at, delisted_at, updated_at_local
+            FROM items
+            WHERE UPPER(sku) = UPPER(?) AND deleted = 'N'
+            LIMIT 1
+            """,
+            (key,),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        app.logger.warning("Inventory lookup failed for %s: %s", key, exc)
+        return jsonify({"error": "Could not read inventory database"}), 500
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"code": key, "error": "Not found in Inventory Management"}), 404
+    result = dict(row)
+    photo = result.get("image_url")
+    if isinstance(photo, str) and photo.startswith("/"):
+        result["image_url"] = request.host_url.rstrip("/") + photo
+    return jsonify(result)
 
 
 def _tracker_set_stock(code, qty):
